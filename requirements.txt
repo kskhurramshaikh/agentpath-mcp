@@ -1,0 +1,2 @@
+fastmcp>=4.1
+playwright>=1.65
