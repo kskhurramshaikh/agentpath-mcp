@@ -8,8 +8,8 @@ cdc-workshop) so start_recording opens a real, visible browser window on
 this machine.
 """
 from pathlib import Path
-from fastmcp import FastMCP
-from fastmcp.apps.config import AppConfig
+from fastmcp import FastMCP, Context
+from fastmcp.apps.config import AppConfig, UI_EXTENSION_ID
 from fastmcp.resources import TextResource
 from fastmcp.utilities.mime import UI_MIME_TYPE
 
@@ -38,6 +38,24 @@ mcp.add_resource(TextResource(
     mime_type=UI_MIME_TYPE,
     text=RECORDING_UI_HTML,
 ))
+
+
+@mcp.tool()
+def debug_client_capabilities(ctx: Context) -> dict:
+    """Diagnostic only: report whether the connected MCP client (Claude
+    desktop) declared support for the MCP Apps / generative-UI extension
+    during its handshake, and what its full declared capabilities look like.
+    Call this once to find out whether a non-rendering widget is a client
+    capability gap or something else -- not part of the normal recording
+    workflow."""
+    caps = ctx.session.client_capabilities
+    return {
+        "client_declares_ui_extension": ctx.client_supports_extension(UI_EXTENSION_ID),
+        "raw_client_capabilities": caps.model_dump(exclude_none=True) if caps else None,
+        "client_info": getattr(ctx.session, "client_params", None)
+        and getattr(ctx.session.client_params, "clientInfo", None)
+        and ctx.session.client_params.clientInfo.model_dump(exclude_none=True),
+    }
 
 
 @mcp.tool(app=AppConfig(resource_uri=RECORDING_UI_URI, visibility=["model"]))
