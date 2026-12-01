@@ -9,25 +9,51 @@ this machine.
 """
 from pathlib import Path
 from fastmcp import FastMCP
+from fastmcp.apps.config import AppConfig
+from fastmcp.resources import TextResource
+from fastmcp.utilities.mime import UI_MIME_TYPE
 
 import recorder
 import runner
 import vault
+from recording_ui import RECORDING_UI_HTML, RECORDING_UI_URI
 
-# recording_ui() (MCP-UI/Apps generative UI for the recording form) was
-# built and is correct per spec, but tested 2026-12-01 against this user's
-# Claude desktop and the host did not render it as an interactive widget --
-# it just surfaced the raw HTML as text, which the assistant then
-# misdescribed as a form that wasn't actually there. Not registered as a
-# tool for now. The implementation lives in recording_ui.py; re-register it
-# with `@mcp.tool()` (see git history for this file) once the host supports
-# MCP-UI/Apps resource rendering for local servers. start_recording /
-# stop_recording / run_flow below are unaffected and are the proven path.
+# Second attempt at the recording-flow generative UI (2026-12-01), this time
+# using the official MCP Apps pattern (spec 2026-01-26, the
+# io.modelcontextprotocol/ui extension) rather than the earlier "legacy"
+# MCP-UI embedded-resource pattern, which this user's Claude desktop did not
+# render. See recording_ui.py for why this version should behave
+# differently: a separate ui:// resource plus the real JSON-RPC-over-
+# postMessage handshake the spec defines, with Claude desktop itself named
+# as a reference host in that spec. start_recording / stop_recording /
+# run_flow are unaffected either way and remain directly callable by the
+# agent regardless of whether the widget renders.
 
 mcp = FastMCP("agentpath")
 
+mcp.add_resource(TextResource(
+    uri=RECORDING_UI_URI,
+    name="recording-form",
+    title="Record a flow",
+    mime_type=UI_MIME_TYPE,
+    text=RECORDING_UI_HTML,
+))
 
-@mcp.tool()
+
+@mcp.tool(app=AppConfig(resource_uri=RECORDING_UI_URI, visibility=["model"]))
+def recording_ui() -> str:
+    """Open an interactive form to record a new browser flow: enter a flow
+    name and start URL, click Start Recording, perform the steps by hand in
+    the browser window that opens, then click Stop Recording. Prefer this
+    over calling start_recording/stop_recording directly when a human is
+    present to use the form."""
+    return (
+        "Recording form opened. Use it to start recording, or call "
+        "start_recording directly if you'd rather drive this yourself."
+    )
+
+
+@mcp.tool(app=AppConfig(visibility=["app", "model"]))
 def start_recording(flow_name: str, start_url: str) -> dict:
     """Open a visible browser with the Playwright Inspector pointed at
     start_url and begin recording. Perform the login/navigation/download
@@ -36,7 +62,7 @@ def start_recording(flow_name: str, start_url: str) -> dict:
     return recorder.start_recording(flow_name, start_url)
 
 
-@mcp.tool()
+@mcp.tool(app=AppConfig(visibility=["app", "model"]))
 def stop_recording(flow_name: str) -> dict:
     """Stop an in-progress recording and convert it into a structured,
     replayable flow. Any field that looks like a password/email/pin/token

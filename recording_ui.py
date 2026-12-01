@@ -1,21 +1,40 @@
 """
-Generative UI for the recording flow (MCP-UI / MCP Apps pattern).
+Generative UI for the recording flow -- the official MCP Apps pattern
+(spec 2026-01-26, io.modelcontextprotocol/ui extension), not the earlier
+"legacy" MCP-UI pattern.
 
-Returns a self-contained HTML resource that:
-  1. Asks for a flow name + start URL, with a Start Recording button.
-  2. On Start, calls the start_recording tool itself (via the standard
-     MCP-UI postMessage protocol -- window.parent.postMessage({type:'tool',
-     payload:{toolName, params}})), no agent round-trip required.
-  3. Once recording has started, swaps to a Stop Recording button.
-  4. On Stop, calls stop_recording the same way and renders the result,
-     including which vault entries (if any) still need to be set -- never
-     a secret value, only variable names.
+How this differs from the first attempt (kept in git history):
+  - The first attempt returned an embedded resource directly inside a
+    tool's own CallTool result, and used a hand-rolled postMessage shape
+    (`{type:'tool', messageId, payload:{...}}`). That's the community
+    "MCP-UI" convention, not the spec Claude desktop implements.
+  - This version follows the real MCP Apps wire protocol: the tool just
+    carries `_meta.ui.resourceUri` pointing at a *separate* `ui://`
+    resource (registered once, read via resources/read), and the HTML
+    inside that resource talks to the host with proper JSON-RPC 2.0
+    messages over postMessage: a `ui/initialize` handshake, a
+    `ui/notifications/initialized` notification, then `tools/call`
+    requests to invoke start_recording/stop_recording -- the same method
+    names a normal MCP client would use, just proxied through the host
+    instead of a direct connection. Full spec:
+    https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx
 
-This file only builds presentation (HTML/JS). All business logic still
-lives in recorder.py/runner.py/vault.py exactly as before -- the UI is a
-thin, optional front end over the same tools, which remain directly
-callable by an agent with no UI involved at all.
+    We hand-roll this JSON-RPC layer in plain JS rather than pulling in
+    the official @modelcontextprotocol/ext-apps npm package, because that
+    package is normally loaded from a CDN or bundled with Vite, and
+    Claude desktop's iframe CSP blocks external script loading outright --
+    the HTML has to be fully self-contained. The wrapper SDK is a
+    convenience, not a requirement; implementing the protocol directly
+    keeps this a single dependency-free file.
+
+For start_recording/stop_recording to be callable from inside the iframe
+(not just by the model), they must carry `visibility: ["app", "model"]`
+in their own `_meta.ui` -- see server.py. Visibility is a host-side
+routing hint, not a security boundary: the same auth rules apply either
+way, nothing about the vault's human-only boundary changes.
 """
+
+RECORDING_UI_URI = "ui://agentpath/recording-form.html"
 
 RECORDING_UI_HTML = """
 <!DOCTYPE html>
@@ -44,7 +63,7 @@ RECORDING_UI_HTML = """
   button#stopBtn { background: #d9534f; }
   button#resetBtn { background: #555; margin-top: 10px; }
   button:disabled { opacity: 0.55; cursor: default; }
-  #status { margin-top: 12px; font-size: 13px; color: #555; min-height: 18px; }
+  #initStatus { font-size: 12px; color: #999; margin-bottom: 10px; }
   .section { display: none; }
   .section.active { display: block; }
   .hint {
@@ -63,7 +82,9 @@ RECORDING_UI_HTML = """
 </head>
 <body>
 
-  <div id="formSection" class="section active">
+  <div id="initStatus">Connecting to host...</div>
+
+  <div id="formSection" class="section">
     <h2>Record a browser flow</h2>
     <p class="sub">Opens a real, visible browser on this machine. Log in and click through by hand -- nothing typed here is a secret.</p>
     <label for="flowName">Flow name</label>
@@ -89,103 +110,152 @@ RECORDING_UI_HTML = """
   </div>
 
 <script>
-  const pending = new Map();
-  let counter = 0;
-  let activeFlowName = "";
+(function () {
+  "use strict";
 
+  // -- Minimal JSON-RPC 2.0 over postMessage, per the MCP Apps spec -------
+  var nextId = 1;
+  var pending = {};
+
+  function send(obj) {
+    window.parent.postMessage(obj, "*");
+  }
+
+  function request(method, params) {
+    return new Promise(function (resolve, reject) {
+      var id = nextId++;
+      pending[id] = { resolve: resolve, reject: reject };
+      send({ jsonrpc: "2.0", id: id, method: method, params: params || {} });
+    });
+  }
+
+  function notify(method, params) {
+    send({ jsonrpc: "2.0", method: method, params: params || {} });
+  }
+
+  window.addEventListener("message", function (event) {
+    var msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && msg.id !== null && pending[msg.id]) {
+      var p = pending[msg.id];
+      delete pending[msg.id];
+      if (msg.error) p.reject(msg.error);
+      else p.resolve(msg.result);
+      return;
+    }
+    // Host -> view notifications (tool-input, host-context-changed, resource
+    // teardown, etc.) are ignored here -- this form has no use for them.
+  });
+
+  function callTool(name, args) {
+    return request("tools/call", { name: name, arguments: args || {} }).then(function (result) {
+      if (result && result.isError) {
+        var text = (result.content && result.content[0] && result.content[0].text) || "Tool call failed";
+        throw new Error(text);
+      }
+      if (result && result.structuredContent) return result.structuredContent;
+      // Fall back to parsing the first text content block as JSON.
+      var text2 = result && result.content && result.content[0] && result.content[0].text;
+      if (text2) {
+        try { return JSON.parse(text2); } catch (e) { return { raw: text2 }; }
+      }
+      return result || {};
+    });
+  }
+
+  // -- App bootstrap --------------------------------------------------------
   function show(sectionId) {
-    document.querySelectorAll(".section").forEach(s => s.classList.remove("active"));
+    var sections = document.querySelectorAll(".section");
+    for (var i = 0; i < sections.length; i++) sections[i].classList.remove("active");
     document.getElementById(sectionId).classList.add("active");
   }
 
-  function callTool(toolName, params, onResult) {
-    const messageId = "agentpath-" + Date.now() + "-" + (++counter);
-    pending.set(messageId, onResult);
-    window.parent.postMessage({
-      type: "tool",
-      messageId,
-      payload: { toolName, params }
-    }, "*");
-    return messageId;
+  function init() {
+    return request("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appCapabilities: {},
+      clientInfo: { name: "AgentPath Recorder", version: "1.0.0" }
+    }).then(function () {
+      notify("ui/notifications/initialized", {});
+      document.getElementById("initStatus").style.display = "none";
+      show("formSection");
+    });
   }
 
-  window.addEventListener("message", (event) => {
-    const msg = event.data;
-    if (!msg || !msg.messageId || !pending.has(msg.messageId)) return;
-    if (msg.type === "ui-message-response") {
-      const cb = pending.get(msg.messageId);
-      pending.delete(msg.messageId);
-      if (msg.payload && msg.payload.error) {
-        cb({ error: msg.payload.error });
-      } else {
-        cb(msg.payload ? msg.payload.response : null);
-      }
-    }
-  });
+  var activeFlowName = "";
 
-  const startBtn = document.getElementById("startBtn");
-  startBtn.addEventListener("click", () => {
-    const flowName = document.getElementById("flowName").value.trim();
-    const startUrl = document.getElementById("startUrl").value.trim();
-    const statusEl = document.getElementById("formStatus");
-    if (!flowName || !startUrl) {
-      statusEl.innerHTML = '<span class="err">Both fields are required.</span>';
-      return;
-    }
-    startBtn.disabled = true;
-    statusEl.textContent = "Starting recorder...";
-    callTool("start_recording", { flow_name: flowName, start_url: startUrl }, (result) => {
-      startBtn.disabled = false;
-      if (!result || result.error) {
-        statusEl.innerHTML = '<span class="err">' +
-          (result && result.error ? JSON.stringify(result.error) : "Failed to start.") + '</span>';
+  function wireButtons() {
+    var startBtn = document.getElementById("startBtn");
+    startBtn.addEventListener("click", function () {
+      var flowName = document.getElementById("flowName").value.trim();
+      var startUrl = document.getElementById("startUrl").value.trim();
+      var statusEl = document.getElementById("formStatus");
+      if (!flowName || !startUrl) {
+        statusEl.innerHTML = '<span class="err">Both fields are required.</span>';
         return;
       }
-      if (result.status === "already_recording") {
-        statusEl.innerHTML = '<span class="err">' + result.message + '</span>';
-        return;
-      }
-      activeFlowName = flowName;
-      document.getElementById("flowNameLabel").textContent = flowName;
-      show("recordingSection");
+      startBtn.disabled = true;
+      statusEl.textContent = "Starting recorder...";
+      callTool("start_recording", { flow_name: flowName, start_url: startUrl })
+        .then(function (result) {
+          startBtn.disabled = false;
+          if (result.status === "already_recording") {
+            statusEl.innerHTML = '<span class="err">' + result.message + '</span>';
+            return;
+          }
+          activeFlowName = flowName;
+          document.getElementById("flowNameLabel").textContent = flowName;
+          show("recordingSection");
+        })
+        .catch(function (err) {
+          startBtn.disabled = false;
+          statusEl.innerHTML = '<span class="err">' + (err && err.message ? err.message : String(err)) + '</span>';
+        });
     });
-  });
 
-  const stopBtn = document.getElementById("stopBtn");
-  stopBtn.addEventListener("click", () => {
-    stopBtn.disabled = true;
-    document.getElementById("recordingStatus").textContent = "Stopping and processing recording...";
-    callTool("stop_recording", { flow_name: activeFlowName }, (result) => {
-      stopBtn.disabled = false;
-      renderResult(result);
-      show("resultSection");
+    var stopBtn = document.getElementById("stopBtn");
+    stopBtn.addEventListener("click", function () {
+      stopBtn.disabled = true;
+      document.getElementById("recordingStatus").textContent = "Stopping and processing recording...";
+      callTool("stop_recording", { flow_name: activeFlowName })
+        .then(function (result) {
+          stopBtn.disabled = false;
+          renderResult(result);
+          show("resultSection");
+        })
+        .catch(function (err) {
+          stopBtn.disabled = false;
+          document.getElementById("recordingStatus").innerHTML =
+            '<span class="err">' + (err && err.message ? err.message : String(err)) + '</span>';
+        });
     });
-  });
+
+    document.getElementById("resetBtn").addEventListener("click", function () {
+      document.getElementById("flowName").value = "";
+      document.getElementById("startUrl").value = "";
+      document.getElementById("formStatus").textContent = "";
+      show("formSection");
+    });
+  }
 
   function renderResult(result) {
-    const titleEl = document.getElementById("resultTitle");
-    const bodyEl = document.getElementById("resultBody");
+    var titleEl = document.getElementById("resultTitle");
+    var bodyEl = document.getElementById("resultBody");
     bodyEl.innerHTML = "";
 
-    if (!result || result.error) {
-      titleEl.innerHTML = '<span class="err">Something went wrong</span>';
-      bodyEl.innerHTML = "<pre>" + JSON.stringify(result && result.error ? result.error : result, null, 2) + "</pre>";
-      return;
-    }
-
-    if (result.status === "empty_recording") {
+    if (!result || result.status === "empty_recording") {
       titleEl.innerHTML = '<span class="err">No steps captured</span>';
-      bodyEl.innerHTML = "<p>" + result.message + "</p>";
+      bodyEl.innerHTML = "<p>" + ((result && result.message) || "The recording had no steps.") + "</p>";
       return;
     }
 
     titleEl.innerHTML = '<span class="ok">Recorded ' + result.step_count + ' step(s)</span>';
-    let html = "<p>Saved to <code>" + result.flow_path + "</code></p>";
+    var html = "<p>Saved to <code>" + result.flow_path + "</code></p>";
 
     if (result.secrets_detected && result.secrets_detected.length) {
       html += "<p style='margin-top:14px;'><strong>Before this flow can run</strong>, set each of these yourself, directly in your own terminal (never here):</p>";
-      result.secrets_detected.forEach(s => {
-        const setLine = "python set_secret.py " + s.vault_var;
+      result.secrets_detected.forEach(function (s) {
+        var setLine = "python set_secret.py " + s.vault_var;
         html += '<div class="secret-row"><strong>' + s.field + '</strong> &rarr; <code>' + s.vault_var + '</code>' +
           (s.already_in_vault ? ' <span class="ok">(already set)</span>' : ' <span class="err">(not set yet)</span>') +
           '<br/><code>' + setLine + '</code></div>';
@@ -199,12 +269,12 @@ RECORDING_UI_HTML = """
     bodyEl.innerHTML = html;
   }
 
-  document.getElementById("resetBtn").addEventListener("click", () => {
-    document.getElementById("flowName").value = "";
-    document.getElementById("startUrl").value = "";
-    document.getElementById("formStatus").textContent = "";
-    show("formSection");
+  wireButtons();
+  init().catch(function (err) {
+    document.getElementById("initStatus").innerHTML =
+      '<span class="err">Could not connect to host: ' + (err && err.message ? err.message : String(err)) + '</span>';
   });
+})();
 </script>
 </body>
 </html>
