@@ -12,6 +12,7 @@ from fastmcp import FastMCP
 
 import recorder
 import runner
+import vault
 
 mcp = FastMCP("agentpath")
 
@@ -29,10 +30,36 @@ def start_recording(flow_name: str, start_url: str) -> dict:
 def stop_recording(flow_name: str) -> dict:
     """Stop an in-progress recording and convert it into a structured,
     replayable flow. Any field that looks like a password/email/pin/token
-    is replaced with an environment-variable reference -- the flow file
-    never contains a literal secret. Returns which env vars need to be set
-    before the flow can be run."""
+    is replaced with a vault reference -- the flow file never contains a
+    literal secret. Returns which vault entries need to be set (by the
+    human, with set_secret.py, never through this tool) before the flow
+    can be run."""
     return recorder.stop_recording(flow_name)
+
+
+@mcp.tool()
+def vault_status(flow_name: str) -> dict:
+    """Check which vault entries a recorded flow needs and whether each is
+    already set, WITHOUT ever reading or returning the actual secret value.
+    Use this to tell the human exactly what's still missing before a
+    run_flow call. Values are never exposed to this tool or returned by
+    it -- only true/false presence."""
+    path = Path(__file__).resolve().parent / "flows" / f"{flow_name}.json"
+    if not path.exists():
+        return {"status": "not_found", "flow_name": flow_name}
+    import json
+    flow = json.loads(path.read_text(encoding="utf-8"))
+    needed = flow.get("secret_env_vars", [])
+    return {
+        "flow_name": flow_name,
+        "vault_vars": [
+            {"var": var, "set": vault.has_secret(var)} for var in needed
+        ],
+        "all_set": all(vault.has_secret(var) for var in needed) if needed else True,
+        "note": ("Missing ones must be set by the human directly in their "
+                 "own terminal with: python set_secret.py <var> -- never "
+                 "by passing the value to this or any other tool."),
+    }
 
 
 @mcp.tool()
@@ -45,7 +72,7 @@ def list_flows() -> dict:
 @mcp.tool()
 def get_flow(flow_name: str) -> dict:
     """Return the structured steps of a recorded flow (no secrets --
-    sensitive fields show only their env-var name, never a value)."""
+    sensitive fields show only their vault variable name, never a value)."""
     path = Path(__file__).resolve().parent / "flows" / f"{flow_name}.json"
     if not path.exists():
         return {"status": "not_found", "flow_name": flow_name}
@@ -55,10 +82,12 @@ def get_flow(flow_name: str) -> dict:
 
 @mcp.tool()
 def run_flow(flow_name: str, headless: bool = True) -> dict:
-    """Replay a previously recorded flow. Secret fields are filled from
-    environment variables on this machine -- never passed through this
-    call. Returns the paths of any files the flow downloaded (e.g. a bank
-    statement), which can then be read and handed to Sarhad for redaction."""
+    """Replay a previously recorded flow. Secret fields are filled straight
+    from the OS credential vault on this machine -- never passed through
+    this call. Returns the paths of any files the flow downloaded (e.g. a
+    bank statement), which can then be read and handed to Sarhad for
+    redaction. If a needed secret isn't in the vault yet, call vault_status
+    first to see what's missing."""
     return runner.run_flow(flow_name, headless=headless)
 
 

@@ -1,0 +1,21 @@
+{
+  "name": "mindverse_billing_receipt",
+  "start_url": "https://mindverse-web.onrender.com/",
+  "created_at": "2026-12-01T09:46:45.873668+00:00",
+  "secret_env_vars": [
+    "MINDVERSE_BILLING_RECEIPT_EMAIL",
+    "MINDVERSE_BILLING_RECEIPT_PASSWORD_SHOW_PASSWORD"
+  ],
+  "steps": [
+    {"action": "goto", "url": "https://mindverse-web.onrender.com/"},
+    {"action": "click", "selector": {"kind": "role", "role": "link", "name": "Log in"}},
+    {"action": "click", "selector": {"kind": "role", "role": "textbox", "name": "Email"}},
+    {"action": "fill", "selector": {"kind": "role", "role": "textbox", "name": "Email"}, "value": {"type": "vault", "var": "MINDVERSE_BILLING_RECEIPT_EMAIL"}},
+    {"action": "click", "selector": {"kind": "role", "role": "textbox", "name": "Password Show password"}},
+    {"action": "fill", "selector": {"kind": "role", "role": "textbox", "name": "Password Show password"}, "value": {"type": "vault", "var": "MINDVERSE_BILLING_RECEIPT_PASSWORD_SHOW_PASSWORD"}},
+    {"action": "click", "selector": {"kind": "role", "role": "button", "name": "Log in"}},
+    {"action": "click", "selector": {"kind": "role", "role": "button", "name": "khurram.shaikh Lite"}},
+    {"action": "click", "selector": {"kind": "role", "role": "menuitem", "name": "Billing"}},
+    {"action": "download", "selector": {"kind": "role", "role": "button", "name": "Download receipt", "nth": 1}}
+  ]
+}

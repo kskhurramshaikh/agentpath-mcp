@@ -1,13 +1,18 @@
 """
 Headless replay of a structured flow file. Secret values are read straight
-from environment variables on the machine that runs this -- they never
-pass through the MCP tool call, the agent's context, or the flow file.
+from the OS credential vault (see vault.py) on the machine that runs this --
+they never pass through the MCP tool call, the agent's context, or the flow
+file itself. Older flows recorded before the vault existed may still carry
+"env" type values; those are still honored by reading os.environ, so nothing
+already recorded breaks.
 """
 import json
 import os
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+from vault import get_secret
 
 BASE = Path(__file__).resolve().parent
 FLOWS_DIR = BASE / "flows"
@@ -37,13 +42,26 @@ def _locator(page, selector: dict):
 def _resolve_value(value: dict) -> str:
     if value["type"] == "literal":
         return value["value"]
+    if value["type"] == "vault":
+        var = value["var"]
+        val = get_secret(var)
+        if val is None:
+            raise MissingSecretError(
+                f"'{var}' is not set in the credential vault yet. "
+                f"Run this in your own terminal, in the agentpath-mcp folder: "
+                f"python set_secret.py {var}"
+            )
+        return val
     if value["type"] == "env":
+        # Legacy support for flows recorded before the vault existed.
         var = value["var"]
         val = os.environ.get(var)
         if val is None:
             raise MissingSecretError(
                 f"Environment variable {var} is not set on this machine. "
-                f"This flow needs it to fill a field recorded as sensitive."
+                f"This flow needs it to fill a field recorded as sensitive. "
+                f"(This flow predates the credential vault -- consider "
+                f"re-recording it so the secret lives in the vault instead.)"
             )
         return val
     raise ValueError(f"Unknown value type: {value['type']}")

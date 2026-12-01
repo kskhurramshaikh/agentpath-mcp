@@ -125,7 +125,7 @@ def stop_recording(flow_name: str) -> dict:
     from redact import redact_file_in_place
     out_path = FLOWS_DIR / f"{flow_name}.json"
     created_at = datetime.now(timezone.utc).isoformat()
-    flow, secret_env_vars, warnings = redact_file_in_place(
+    flow, secret_vault_vars, warnings = redact_file_in_place(
         raw_script, flow_name, entry["start_url"], out_path, created_at)
 
     result = {
@@ -135,16 +135,18 @@ def stop_recording(flow_name: str) -> dict:
         "step_count": len(flow["steps"]),
         "warnings": warnings,
     }
-    if secret_env_vars:
+    if secret_vault_vars:
+        from vault import has_secret
         result["secrets_detected"] = [
-            {"env_var": var, "field": label}
-            for var, label in secret_env_vars.items()
+            {"vault_var": var, "field": label, "already_in_vault": has_secret(var)}
+            for var, label in secret_vault_vars.items()
         ]
         result["note"] = (
             "The fields above were typed during recording and have been "
-            "replaced with environment-variable references -- no password "
-            "or email value is stored in the flow file. Before running "
-            "this flow, set these env vars on the machine that runs it."
+            "replaced with vault references -- no password or email value "
+            "is stored in the flow file. Before running this flow, set each "
+            "one yourself (in your own terminal, in the agentpath-mcp "
+            "folder) with: python set_secret.py <vault_var>"
         )
     return result
 

@@ -5,8 +5,12 @@ A recorded flow is a human typing real credentials into a real login form.
 That raw script therefore contains plaintext secrets. This module converts
 it into a structured JSON flow where every value that looks like a secret
 (password, email, pin, otp, token, card, account, cvv, ssn) is replaced
-with a reference to an environment variable name -- never the literal
-value. The raw script is deleted immediately after parsing.
+with a reference to a named vault entry -- never the literal value. The
+referenced name is not itself the secret; the human sets the real value
+separately with `python set_secret.py <name>`, which writes straight to
+the OS credential store (vault.py) and never passes through this parser,
+an MCP tool call, or the flow file. The raw script is deleted immediately
+after parsing.
 """
 import re
 import json
@@ -37,7 +41,7 @@ def _looks_secret(label: str) -> bool:
     return any(h in low for h in SECRET_HINTS)
 
 
-def _env_var_name(flow_name: str, label: str) -> str:
+def _vault_var_name(flow_name: str, label: str) -> str:
     base = re.sub(r'[^A-Za-z0-9]+', '_', f"{flow_name}_{label}").upper().strip('_')
     return base[:60]
 
@@ -62,10 +66,10 @@ def _parse_selector(line: str):
 
 
 def parse_and_redact(raw_script_text: str, flow_name: str, start_url: str):
-    """Returns (structured_flow_dict, secret_env_vars_needed, warnings)."""
+    """Returns (structured_flow_dict, secret_vault_vars_needed, warnings)."""
     steps = []
     warnings = []
-    secret_env_vars = {}  # var_name -> field label (for the "set this" message)
+    secret_vault_vars = {}  # var_name -> field label (for the "set this" message)
     pending_download = False
 
     for raw_line in raw_script_text.splitlines():
@@ -112,12 +116,12 @@ def parse_and_redact(raw_script_text: str, flow_name: str, start_url: str):
             vm = FILL_VALUE_RE.search(args)
             literal = vm.group(2) if vm else ""
             if _looks_secret(label):
-                var_name = _env_var_name(flow_name, label)
-                secret_env_vars[var_name] = label
+                var_name = _vault_var_name(flow_name, label)
+                secret_vault_vars[var_name] = label
                 steps.append({
                     "action": "fill",
                     "selector": selector,
-                    "value": {"type": "env", "var": var_name},
+                    "value": {"type": "vault", "var": var_name},
                 })
             else:
                 steps.append({
@@ -144,15 +148,15 @@ def parse_and_redact(raw_script_text: str, flow_name: str, start_url: str):
         "name": flow_name,
         "start_url": start_url,
         "created_at": None,  # filled in by caller
-        "secret_env_vars": sorted(secret_env_vars.keys()),
+        "secret_env_vars": sorted(secret_vault_vars.keys()),
         "steps": steps,
     }
-    return flow, secret_env_vars, warnings
+    return flow, secret_vault_vars, warnings
 
 
 def redact_file_in_place(raw_path: Path, flow_name: str, start_url: str, out_path: Path, created_at: str):
     raw_text = raw_path.read_text(encoding="utf-8", errors="replace")
-    flow, secret_env_vars, warnings = parse_and_redact(raw_text, flow_name, start_url)
+    flow, secret_vault_vars, warnings = parse_and_redact(raw_text, flow_name, start_url)
     flow["created_at"] = created_at
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -171,4 +175,4 @@ def redact_file_in_place(raw_path: Path, flow_name: str, start_url: str, out_pat
         pass
     raw_path.unlink(missing_ok=True)
 
-    return flow, secret_env_vars, warnings
+    return flow, secret_vault_vars, warnings
