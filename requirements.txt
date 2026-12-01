@@ -1,3 +1,4 @@
 fastmcp>=4.1
 playwright>=1.65
 keyring>=25.0
+mcp-ui-server>=1.0

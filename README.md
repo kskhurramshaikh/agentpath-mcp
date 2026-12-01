@@ -70,6 +70,16 @@ use the vault.)
 
 ## Tools
 
+- `recording_ui()` -- **the normal entry point.** Returns an interactive
+  UI resource (MCP-UI / MCP Apps pattern): a form asking for a flow name
+  and start URL with a Start Recording button. Once recording begins, the
+  same view swaps to a Stop Recording button, then shows the result --
+  including which vault entries still need setting (names only, never
+  values). The form calls `start_recording`/`stop_recording` itself via
+  the standard MCP-UI postMessage protocol; no agent round-trip needed to
+  relay the flow name or URL. Requires a host that renders MCP-UI/Apps
+  resources (Claude desktop). If the host doesn't render it, fall back to
+  calling `start_recording`/`stop_recording` directly below.
 - `start_recording(flow_name, start_url)` -- opens a visible browser +
   Playwright Inspector at `start_url`. Perform the flow by hand.
 - `stop_recording(flow_name)` -- ends the recording, writes
@@ -111,3 +121,16 @@ Credential handling now uses a real OS-backed vault (see above) instead
 of plain environment variables, so secrets are never passed through
 Claude desktop's config file or any environment-variable propagation
 path.
+
+## Generative UI (recording_ui)
+
+`recording_ui()` returns an MCP-UI/Apps resource (`text/html` embedded
+resource built with `mcp-ui-server`'s `create_ui_resource`). It implements
+the legacy MCP-UI postMessage protocol: the embedded page itself sends
+`window.parent.postMessage({type:'tool', messageId, payload:{toolName,
+params}}, '*')` to call `start_recording`/`stop_recording`, and listens for
+`ui-message-response` messages carrying the result. This requires a host
+that renders MCP-UI/Apps resources and relays these postMessage calls back
+to the server (Claude desktop). If the connected host doesn't support
+that yet, the plain `start_recording`/`stop_recording` tools still work
+exactly as before -- the UI is additive, not a replacement.

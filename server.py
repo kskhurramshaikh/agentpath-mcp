@@ -9,12 +9,32 @@ this machine.
 """
 from pathlib import Path
 from fastmcp import FastMCP
+from mcp_ui_server import create_ui_resource
+from mcp_ui_server.core import UIResource
 
 import recorder
 import runner
 import vault
+from recording_ui import RECORDING_UI_HTML
 
 mcp = FastMCP("agentpath")
+
+
+@mcp.tool()
+def recording_ui() -> list[UIResource]:
+    """Open an interactive recording form -- flow name + start URL with a
+    Start Recording button. Once recording begins it swaps to a Stop
+    Recording button in the same view, then shows the result (including
+    which vault entries still need to be set, never a value). The form
+    calls start_recording/stop_recording itself; nothing here needs the
+    agent to relay flow_name or start_url by hand. Use this as the normal
+    entry point for recording a new flow."""
+    resource = create_ui_resource({
+        "uri": "ui://agentpath/recording-form",
+        "content": {"type": "rawHtml", "htmlString": RECORDING_UI_HTML},
+        "encoding": "text",
+    })
+    return [resource]
 
 
 @mcp.tool()
