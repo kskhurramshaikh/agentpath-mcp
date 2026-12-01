@@ -13,28 +13,18 @@ from fastmcp import FastMCP
 import recorder
 import runner
 import vault
-from recording_ui import RECORDING_UI_HTML
+
+# recording_ui() (MCP-UI/Apps generative UI for the recording form) was
+# built and is correct per spec, but tested 2026-12-01 against this user's
+# Claude desktop and the host did not render it as an interactive widget --
+# it just surfaced the raw HTML as text, which the assistant then
+# misdescribed as a form that wasn't actually there. Not registered as a
+# tool for now. The implementation lives in recording_ui.py; re-register it
+# with `@mcp.tool()` (see git history for this file) once the host supports
+# MCP-UI/Apps resource rendering for local servers. start_recording /
+# stop_recording / run_flow below are unaffected and are the proven path.
 
 mcp = FastMCP("agentpath")
-
-
-@mcp.tool()
-def recording_ui() -> list[dict]:
-    """Open an interactive recording form -- flow name + start URL with a
-    Start Recording button. Once recording begins it swaps to a Stop
-    Recording button in the same view, then shows the result (including
-    which vault entries still need to be set, never a value). The form
-    calls start_recording/stop_recording itself; nothing here needs the
-    agent to relay flow_name or start_url by hand. Use this as the normal
-    entry point for recording a new flow."""
-    return [{
-        "type": "resource",
-        "resource": {
-            "uri": "ui://agentpath/recording-form",
-            "mimeType": "text/html",
-            "text": RECORDING_UI_HTML,
-        },
-    }]
 
 
 @mcp.tool()
