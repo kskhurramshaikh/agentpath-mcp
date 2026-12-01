@@ -9,8 +9,7 @@ this machine.
 """
 from pathlib import Path
 from fastmcp import FastMCP
-from mcp_ui_server import create_ui_resource
-from mcp_ui_server.core import UIResource
+from mcp.types import EmbeddedResource, TextResourceContents
 
 import recorder
 import runner
@@ -21,7 +20,7 @@ mcp = FastMCP("agentpath")
 
 
 @mcp.tool()
-def recording_ui() -> list[UIResource]:
+def recording_ui() -> list[EmbeddedResource]:
     """Open an interactive recording form -- flow name + start URL with a
     Start Recording button. Once recording begins it swaps to a Stop
     Recording button in the same view, then shows the result (including
@@ -29,12 +28,14 @@ def recording_ui() -> list[UIResource]:
     calls start_recording/stop_recording itself; nothing here needs the
     agent to relay flow_name or start_url by hand. Use this as the normal
     entry point for recording a new flow."""
-    resource = create_ui_resource({
-        "uri": "ui://agentpath/recording-form",
-        "content": {"type": "rawHtml", "htmlString": RECORDING_UI_HTML},
-        "encoding": "text",
-    })
-    return [resource]
+    return [EmbeddedResource(
+        type="resource",
+        resource=TextResourceContents(
+            uri="ui://agentpath/recording-form",
+            mimeType="text/html",
+            text=RECORDING_UI_HTML,
+        ),
+    )]
 
 
 @mcp.tool()
