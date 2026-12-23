@@ -13,6 +13,9 @@ from fastmcp.apps.config import AppConfig, UI_EXTENSION_ID
 from fastmcp.resources import TextResource
 from fastmcp.utilities.mime import UI_MIME_TYPE
 
+import cards
+import gate
+import learning
 import recorder
 import runner
 import vault
@@ -141,8 +144,48 @@ def run_flow(flow_name: str, headless: bool = True) -> dict:
     this call. Returns the paths of any files the flow downloaded (e.g. a
     bank statement), which can then be read and handed to Sarhad for
     redaction. If a needed secret isn't in the vault yet, call vault_status
-    first to see what's missing."""
+    first to see what's missing.
+
+    If a step fails and the flow has approved intent cards, one bounded
+    repair is tried (the page text goes to the model only through Sarhad and
+    SmartRouter). A repair is never saved into the flow without a person's
+    approval in the Learning inbox. When the result says a step stopped for a
+    person, tell them why; do not try to work around it."""
     return runner.run_flow(flow_name, headless=headless)
+
+
+@mcp.tool()
+def draft_cards(flow_name: str) -> dict:
+    """Draft the intent cards for a recorded flow (what each step is for, what
+    proves it worked, what a repair may never touch) and send them to the
+    Learning inbox. Costs one model call. Only a person can approve them, in
+    the inbox; until then nothing in this flow is ever repaired."""
+    path = Path(__file__).resolve().parent / "flows" / f"{flow_name}.json"
+    if not path.exists():
+        return {"status": "not_found", "flow_name": flow_name}
+    import json
+    flow = json.loads(path.read_text(encoding="utf-8"))
+    if flow.get("unsupported"):
+        return {"status": "incomplete_recording", "flow_name": flow_name}
+    if cards.approved(flow) is not None:
+        return {"status": "already_approved", "flow_name": flow_name}
+    try:
+        doc, call = cards.draft(flow, gate.shared())
+    except (gate.GateError, ValueError) as e:
+        return {"status": "failed", "message": str(e)}
+    learning.add_cards(doc)
+    return {"status": "drafted", "steps": len(doc["cards"]), "model_cost_usd": call["cost_usd"], "inbox": sync_learning()}
+
+
+@mcp.tool()
+def sync_learning() -> dict:
+    """Send waiting cards and fixes to the spAIne Learning inbox and apply the
+    ones a person has approved there. This cannot approve anything itself."""
+    try:
+        return {"status": "ok", **learning.sync(gate.shared())}
+    except (learning.InboxError, gate.GateError) as e:
+        waiting = sum(c["status"] == "waiting" for c in learning.all_items())
+        return {"status": "not_connected", "message": str(e), "waiting": waiting}
 
 
 if __name__ == "__main__":

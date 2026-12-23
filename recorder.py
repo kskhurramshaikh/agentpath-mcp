@@ -129,7 +129,7 @@ def stop_recording(flow_name: str) -> dict:
         raw_script, flow_name, entry["start_url"], out_path, created_at)
 
     result = {
-        "status": "recorded",
+        "status": "recorded_incomplete" if flow.get("unsupported") else "recorded",
         "flow_name": flow_name,
         "flow_path": str(out_path),
         "step_count": len(flow["steps"]),
@@ -153,4 +153,4 @@ def stop_recording(flow_name: str) -> dict:
 
 def list_recordings() -> dict:
     return {"active": _load_active(),
-            "flows": sorted(p.stem for p in FLOWS_DIR.glob("*.json"))}
+            "flows": sorted(p.stem for p in FLOWS_DIR.glob("*.json") if not p.stem.endswith(".cards"))}

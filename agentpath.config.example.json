@@ -1,0 +1,12 @@
+{
+  "gate": {
+    "python": "path to the Python that runs the spAIne edge",
+    "edge_dir": "path to the spAIne edge folder (smartrouter.py, connect.py)",
+    "sarhad": "cdc_tools:_srv._redact",
+    "key_env_files": ["path to the .env file SmartRouter reads its key from"],
+    "budget_usd": 1.0,
+    "routing": {"model": "claude-haiku-5-5", "effort": "low",
+                "escalate": {"model": "claude-sonnet-5-5", "effort": "medium"}}
+  },
+  "inbox": {"url": "https://address-of-the-spaine-app", "token_name": "SPAINE_EDGE_TOKEN"}
+}

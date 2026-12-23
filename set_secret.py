@@ -41,6 +41,10 @@ def main():
         print("Empty value -- nothing saved.")
         sys.exit(1)
 
+    if "EMAIL" in var_name.upper() and any(ch.isspace() for ch in value):
+        print("That has a space in it, and an email address cannot. Nothing saved -- please run this again.")
+        sys.exit(1)
+
     set_secret(var_name, value)
     print(f"Saved {var_name} to the vault.")
 

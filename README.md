@@ -80,6 +80,58 @@ use the vault.)
   whether each is set (presence only, never the value).
 - `run_flow(flow_name, headless=True)` -- replays a flow, returns the
   paths of any downloaded files.
+- `draft_cards(flow_name)` -- drafts the flow's intent cards and sends them
+  to the Learning inbox (one model call).
+- `sync_learning()` -- sends waiting cards and fixes to the inbox and
+  applies the ones a person approved there. It cannot approve anything.
+- `recording_ui()` -- the recording form, for hosts that render it (see
+  "Generative UI" below).
+
+## The brain for exceptions
+
+A normal run uses no model. When a step fails, and only then:
+
+1. **Look.** AgentPath describes the page as text. Typed values are left
+   out, and any vault secret the page repeats is blanked. Screenshots never
+   leave the machine.
+2. **Diagnose.** The text goes through Sarhad (masking) and SmartRouter (the
+   only holder of the model key) in a separate process, `gate_worker.py`.
+   The model may only pick one label and point at one element. Unless it is
+   clear, a stronger model gives a second opinion and the two must agree.
+3. **Act.** Plain code decides, in `brain.py`:
+
+   | Label | What code does |
+   |---|---|
+   | `NOT_LOADED` | waits longer, retries the step once |
+   | `MOVED_OR_RENAMED` | uses the new control if it passes the limits |
+   | `POPUP_BLOCKING` | closes it by close / "later" only, never by accepting |
+   | `ALREADY_IN_STATE` | skips the step if the page proves it |
+   | `UNKNOWN`, or not sure | stops for a person |
+
+4. **Prove.** The next step's target must appear, or the file must be saved.
+   A step whose result cannot be proven is never repaired unapproved.
+5. **Learn.** The fix waits in `learning/` and the Learning inbox. The flow
+   file changes only after a person approves. Until then the same fix is
+   reused with no model call.
+
+Limits that hold whatever the model says:
+
+- No approved **intent cards** (`flows/<name>.cards.json`), no repair.
+- An unapproved fix never runs on a step that submits or changes data. That
+  includes typing into a field and any form's submit button.
+- Payment, transfer, delete, accept, terms, sign-out and similar controls
+  are never touched. Cards can add to this list, not shorten it.
+- If the page changed between looking and acting, it stops.
+- If the page rejects a value from the vault, no model is asked: the result
+  names the vault entry to set again.
+
+Set-up: copy `agentpath.config.example.json` to `agentpath.config.json`
+(never committed) and fill in the paths. For the inbox, create an edge
+called AgentPath on spAIne's Edges page, then
+`python set_secret.py SPAINE_EDGE_TOKEN`.
+
+Tests: `python -m pytest -n 5 tests` (scripted model, local test portal) and
+`python tests/live_labels.py 3` (real model, a few cents).
 
 ## Running it
 
@@ -98,14 +150,10 @@ installed. Restart Claude desktop to pick it up.
 
 ## Status
 
-v1. The raw-script parser (`redact.py`) handles the common Playwright
-codegen patterns (`goto`, `get_by_role`/`get_by_label`/`get_by_test_id`
-+ `click`/`fill`/`check`/`select_option`, and a `download` click wrapped
-in `expect_download()`). Anything codegen emits outside that pattern set
-is silently skipped rather than guessed at -- `stop_recording`'s
-`step_count` and `warnings` tell you if a recording came back thin, in
-which case re-record more deliberately (click-heavy, minimal stray
-clicks).
+The recording is read with Python's own parser (`redact.py`). An action
+that cannot be replayed is listed in the flow's `unsupported` field,
+`stop_recording` returns `recorded_incomplete`, and `run_flow` refuses to
+run it. Nothing is skipped silently.
 
 Credential handling uses a real OS-backed vault (see above) instead of
 plain environment variables, so secrets are never passed through Claude
