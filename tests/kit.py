@@ -15,6 +15,14 @@ os.environ["AP_TEST_PASSWORD"] = "Zebra-Quartz-77"
 SECRETS = (os.environ["AP_TEST_EMAIL"], os.environ["AP_TEST_PASSWORD"])
 
 
+def _offline(path, payload=None):
+    """Tests must never reach a real Learning inbox, even on a machine that is connected to one."""
+    raise learning.InboxError("tests do not use the Learning inbox")
+
+
+learning._api = _offline                                       # at import, so no test can forget it
+
+
 def sandbox(tmp: Path):
     for name in ("flows", "downloads", "runs", "learning"):
         (tmp / name).mkdir(exist_ok=True)
