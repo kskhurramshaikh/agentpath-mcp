@@ -22,6 +22,7 @@ from playwright.sync_api import expect, sync_playwright
 import brain as B
 import cards
 import gate as G
+import identity
 import learning
 from vault import get_secret
 
@@ -118,7 +119,7 @@ class Run:
         """No typed secret ever leaves this process, whatever a page or an error message repeats."""
         for s in sorted(self.secrets, key=len, reverse=True):
             text = text.replace(s, "[secret]").replace(json.dumps(s)[1:-1], "[secret]")
-        return text
+        return identity.hide(self.flow, text)
 
     def page(self, step):
         return self.pages[step.get("page", "page")]

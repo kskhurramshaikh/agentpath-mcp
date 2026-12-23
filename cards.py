@@ -11,6 +11,8 @@ import json
 import re
 from pathlib import Path
 
+import identity
+
 BASE = Path(__file__).resolve().parent
 FLOWS_DIR = BASE / "flows"
 
@@ -97,7 +99,7 @@ def path(name: str) -> Path:
 def draft(flow: dict, gate) -> tuple[dict, dict]:
     steps = flow["steps"]
     listing = "\n".join(f"{i}. {describe(s)}" for i, s in enumerate(steps, 1))
-    ans, call = gate.ask(SYSTEM, f"Flow with {len(steps)} steps:\n{listing}", TOOL)
+    ans, call = gate.ask(SYSTEM, identity.hide(flow, f"Flow with {len(steps)} steps:\n{listing}"), TOOL)
     got = {c.get("step"): c for c in ans.get("cards") or [] if isinstance(c, dict)}
     out = []
     for i, s in enumerate(steps, 1):

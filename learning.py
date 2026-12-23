@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import cards
+import identity
 import settings
 import vault
 
@@ -114,13 +115,14 @@ def _message(c: dict, gate) -> dict:
         doc = json.loads(cards.path(c["flow"]).read_text(encoding="utf-8"))
         rows = [[f"{k['step']}. {k['action']}", k["intent"], k["success_evidence"], ", ".join(k["never"]),
                  "yes" if k["changes_data"] else "no"] for k in doc["cards"]]
-        flat = gate.mask([x for r in rows for x in r])
+        flat = gate.mask([identity.hide(flow, x) for r in rows for x in r])
         return {"title": f"{c['flow']}: intent cards for {len(rows)} steps",
                 "body": "Repairs may only happen within these cards. Nothing is repaired until you approve them.",
                 "data": {"type": "cards", "columns": ["Step", "What it is for", "Proof it worked", "Never touch", "Changes data"],
                          "rows": [flat[i:i + 5] for i in range(0, len(flat), 5)]}}
     step = flow["steps"][c["step"] - 1]
-    old, new, ev = gate.mask([_sel_text(step), _sel_text(apply_fix(step, c["label"], c["change"])), c["evidence"]])
+    old, new, ev = gate.mask([identity.hide(flow, x) for x in
+                              (_sel_text(step), _sel_text(apply_fix(step, c["label"], c["change"])), c["evidence"])])
     return {"title": f"{c['flow']}: step {c['step']} needs an update",
             "body": ("This fix was used in a run and the result was checked." if c["tried"]
                      else "This fix has not been tried: the step submits or changes data, or its result cannot be proven, so the run stopped for you."),
