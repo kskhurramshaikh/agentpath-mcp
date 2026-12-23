@@ -17,6 +17,7 @@ To see which secrets a flow needs, ask the agent to list them, or open
 the flow's JSON file in flows/ and look at "secret_env_vars".
 """
 import getpass
+import re
 import sys
 
 from vault import set_secret, has_secret
@@ -29,6 +30,10 @@ def main():
         sys.exit(1)
 
     var_name = sys.argv[1]
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]{2,59}", var_name):    # never repeat it: it may be the secret itself
+        print("That is not an entry name, so nothing was saved. Type the name here, such as SPAINE_EDGE_TOKEN,")
+        print("and paste the secret only when you are asked for the value.")
+        sys.exit(1)
 
     if has_secret(var_name):
         answer = input(f"{var_name} is already set in the vault. Overwrite? [y/N] ")
